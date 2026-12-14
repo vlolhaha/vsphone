@@ -80,6 +80,7 @@ class VSPhoneRegistrar {
   async launch() {
     this.browser = await chromium.launch({
       headless: !!this.cfg.headless,
+      ...(process.env.BROWSER_PATH ? { executablePath: process.env.BROWSER_PATH } : {}),
       slowMo: this.cfg.slowMo || 0,
       args: [
         '--disable-blink-features=AutomationControlled',
