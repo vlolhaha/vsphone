@@ -43,6 +43,7 @@ const { AccountProducer } = require('./producer');
 const { createMailbox } = require('./mailbox');
 const { parseArgs, sleep, genPassword } = require('./util');
 const { renderDashboard } = require('./dashboard');
+const { claimOne: claimTrialOne, parseAccountLine } = require('./trial-claim');
 
 const ROOT = path.resolve(__dirname, '..');
 const args = parseArgs(process.argv);
@@ -601,6 +602,39 @@ async function main() {
           return send(res, 503, { ok: false, invite, error: result.error });
         }
         return send(res, 200, result);
+      }
+
+      // /trial: claim new-user trial VSPhone (11-12h) + share link cho account co san.
+      if (pathname === '/trial') {
+        if (req.method !== 'POST') {
+          return send(res, 405, { ok: false, error: 'POST /trial {account:"email|password"}' });
+        }
+        if (!isAuthorized(req, query)) {
+          return send(res, 401, { ok: false, error: 'invalid api key' });
+        }
+        let body = {};
+        try {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const raw = Buffer.concat(chunks).toString('utf8');
+          if (raw) body = JSON.parse(raw);
+        } catch (_) {
+          return send(res, 400, { ok: false, error: 'body phai la JSON' });
+        }
+        const account = parseAccountLine(body.account || `${body.email || ''}|${body.password || ''}`);
+        if (!account) return send(res, 400, { ok: false, error: 'thieu account (email|password)' });
+        const row = await claimTrialOne(account, {
+          country: String(body.countryCode || query.countryCode || 'HK'),
+          minHours: body.minHours === undefined ? 11 : Number(body.minHours),
+          force: Boolean(body.force),
+          shareHours: body.shareHours === undefined ? 12 : Number(body.shareHours),
+          captcha: body.captchaVerifyParam || query.captchaVerifyParam,
+          equipmentId: body.equipmentId,
+          padCode: body.padCode,
+          waitAttempts: Number(body.waitAttempts || 6),
+          waitDelayMs: Number(body.waitDelayMs || 8000),
+        });
+        return send(res, 200, row);
       }
 
       if (!['/register', '/account', '/pool/account'].includes(pathname)) {
