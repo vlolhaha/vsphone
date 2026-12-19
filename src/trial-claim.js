@@ -13,6 +13,7 @@
 
 const fs = require('fs');
 const { VSPhoneApiClient } = require('./api-client');
+const { readInviteTime, planBuffHours } = require('./invite-time');
 
 const SHARE_BASE = process.env.VS_SHARE_BASE || 'https://cloud.vsphone.com/screen/share/';
 const DEFAULT_COUNTRY = 'HK';
@@ -64,7 +65,12 @@ function shareUrl(shareToken, base = SHARE_BASE) {
  */
 function shouldReuseShare(existing, hours, now = Date.now()) {
   if (!existing || !existing.shareToken) return false;
-  const expire = Number(existing.expireTime);
+  // API có thể trả expireTime (ms) hoặc shareExpirationTime (chuỗi ngày giờ).
+  let expire = Number(existing.expireTime);
+  if (!Number.isFinite(expire) || expire <= 0) {
+    const parsed = Date.parse(existing.shareExpirationTime);
+    expire = Number.isFinite(parsed) ? parsed : NaN;
+  }
   if (!Number.isFinite(expire) || expire <= 0) return true;
   return expire > now + Math.max(0, Number(hours) || 0) * 3600 * 1000;
 }
@@ -109,6 +115,11 @@ class VsTrial {
     const res = await this.client.request('/api/newUserGuide/getNewUserGuideConfig_V2', { headers: this.headers() });
     if (res.code !== 200) throw new Error(`getNewUserGuideConfig_V2 lỗi (${res.code}): ${res.msg || ''}`.trim());
     return res.data || {};
+  }
+
+  /** {youGetTime,myGetTime} (phut) — gio kiem duoc tu invite, khac trial. */
+  async inviteTime() {
+    return readInviteTime(this.client, this.headers());
   }
 
   async claim({ guideId, captchaVerifyParam } = {}) {
@@ -159,6 +170,29 @@ class VsTrial {
   }
 }
 
+/** Tao (hoac dung lai) share link cho pad dau tien / pad chi dinh. */
+async function sharePad(t, row, opts) {
+  const pad = await t.waitForPad({
+    equipmentId: opts.equipmentId,
+    padCode: opts.padCode,
+    attempts: opts.waitAttempts,
+    delayMs: opts.waitDelayMs,
+  });
+  if (!pad) throw trialError('share_failed', 'khong thay may trong danh sach de share');
+  const existing = await t.getShare(pad.equipmentId).catch(() => null);
+  const share = shouldReuseShare(existing, opts.shareHours)
+    ? { ...existing, reused: true }
+    : await t.createShare({ equipmentId: pad.equipmentId, padCode: pad.padCode, hours: opts.shareHours });
+  row.share = {
+    reused: Boolean(share.reused),
+    equipmentId: pad.equipmentId,
+    padCode: pad.padCode,
+    shareToken: share.shareToken,
+    shareUrl: shareUrl(share.shareToken),
+  };
+  return row.share;
+}
+
 async function claimOne(account, opts = {}) {
   const row = { email: account.email };
   const log = opts.quiet ? () => {} : console.log;
@@ -168,15 +202,55 @@ async function claimOne(account, opts = {}) {
     try {
       const t = new VsTrial({ apiBase: opts.apiBase, appVersion: opts.appVersion, country: opts.country, log });
       await t.login(account);
+
+      // Gio tu invite (3h/friend, toi da 9h/ngay) KHAC trial 12h. Doc de bao cao
+      // tong hop, khong lam fail ca lan claim neu endpoint nay loi.
+      row.invite = await t.inviteTime().catch((err) => {
+        row.inviteError = err.message;
+        return null;
+      });
+      const inviteMinutes = row.invite ? row.invite.myGetMinutes : 0;
+
+      if (opts.info) {
+        const cfg = await t.guideConfig().catch((err) => ({ __error: err.message }));
+        row.freeTime = cfg.freeTime ?? null;
+        row.trialHours = hoursFromFreeTime(cfg.freeTime);
+        row.guideId = cfg.guideId ?? null;
+        if (cfg.__error) row.guideError = cfg.__error;
+        row.pads = (await t.listPads().catch(() => [])).map((p) => ({
+          equipmentId: p.equipmentId,
+          padCode: p.padCode,
+          expireTime: p.expireTime,
+        }));
+        row.plan = planBuffHours({ trialMinutes: row.freeTime || 0, inviteMinutes, shareHours: opts.shareHours });
+        row.ok = true;
+        row.status = 'info';
+        row.attempt = attempt;
+        return row;
+      }
+
+      if (opts.shareOnly) {
+        await sharePad(t, row, opts);
+        row.plan = planBuffHours({ inviteMinutes, shareHours: opts.shareHours });
+        row.ok = true;
+        row.status = 'shared';
+        row.attempt = attempt;
+        return row;
+      }
+
       const cfg = await t.guideConfig();
       row.freeTime = cfg.freeTime ?? null;
       row.trialHours = hoursFromFreeTime(cfg.freeTime);
       row.guideId = cfg.guideId ?? null;
+      row.plan = planBuffHours({ trialMinutes: row.freeTime || 0, inviteMinutes, shareHours: opts.shareHours });
       if (!cfg.guideId) {
         throw trialError('no_trial', 'no_trial: guideId null (hết tồn kho trial hoặc account không đủ điều kiện)');
       }
       if (!opts.force && opts.minHours > 0 && row.trialHours < opts.minHours) {
         throw trialError('below_min', `trial ${row.trialHours}h < min ${opts.minHours}h - bỏ qua (dùng --force để claim)`);
+      }
+      if (!opts.force && opts.minTotalHours > 0 && row.plan.totalHours < opts.minTotalHours) {
+        throw trialError('below_min_total', `tong ${row.plan.totalHours}h < min-total ${opts.minTotalHours}h - bỏ qua (dùng --force để claim)`);
       }
       const claim = await t.claim({ guideId: cfg.guideId, captchaVerifyParam: opts.captcha });
       row.claim = { code: claim.code, msg: claim.msg };
@@ -185,21 +259,7 @@ async function claimOne(account, opts = {}) {
         throw trialError(status, `claim lỗi (${claim.code}): ${claim.msg || ''}`.trim());
       }
 
-      if (opts.shareHours > 0) {
-        const pad = await t.waitForPad({ equipmentId: opts.equipmentId, padCode: opts.padCode, attempts: opts.waitAttempts, delayMs: opts.waitDelayMs });
-        if (!pad) throw trialError('share_failed', 'claim OK nhưng không thấy máy trong danh sách để share');
-        const existing = await t.getShare(pad.equipmentId).catch(() => null);
-        const share = shouldReuseShare(existing, opts.shareHours)
-          ? { ...existing, reused: true }
-          : await t.createShare({ equipmentId: pad.equipmentId, padCode: pad.padCode, hours: opts.shareHours });
-        row.share = {
-          reused: Boolean(share.reused),
-          equipmentId: pad.equipmentId,
-          padCode: pad.padCode,
-          shareToken: share.shareToken,
-          shareUrl: shareUrl(share.shareToken),
-        };
-      }
+      if (opts.shareHours > 0) await sharePad(t, row, opts);
       row.ok = true;
       row.attempt = attempt;
       return row;
@@ -240,8 +300,11 @@ Flags:
   --account, --file        account nguồn (lặp lại --account được)
   --country CODE           countryCode khi claim (mặc định ${DEFAULT_COUNTRY})
   --min-hours N            chỉ claim khi freeTime >= N giờ (mặc định 11, 0 = luôn claim)
+  --min-total-hours N      chỉ claim khi trial + invite >= N giờ (mặc định 0)
   --force                  claim dù freeTime thấp hơn --min-hours
   --share-hours N          tạo share link hạn N giờ (mặc định 12, 0 = không share)
+  --share-only             chỉ tạo share link N giờ cho máy có sẵn, KHÔNG claim trial
+  --info                   chỉ đọc: trial freeTime + invite time + máy, không claim/share
   --captcha PARAM          captchaVerifyParam nếu VSPhone yêu cầu captcha
   --equipment-id, --pad-code  chọn máy cụ thể để share
   --attempts N             thử lại khi hết trial tạm thời / pool 3316 quá tải (mặc định 1)
@@ -260,8 +323,11 @@ Flags:
     appVersion: args['app-version'],
     country: args.country || DEFAULT_COUNTRY,
     minHours: args['min-hours'] === undefined ? 11 : Number(args['min-hours']),
+    minTotalHours: args['min-total-hours'] === undefined ? 0 : Number(args['min-total-hours']),
     force: Boolean(args.force),
     shareHours: args['share-hours'] === undefined ? 12 : Number(args['share-hours']),
+    shareOnly: Boolean(args['share-only']),
+    info: Boolean(args.info),
     captcha: args.captcha,
     equipmentId: args['equipment-id'],
     padCode: args['pad-code'],
@@ -281,10 +347,14 @@ Flags:
       console.log(JSON.stringify(row));
     } else {
       const hours = row.trialHours ? `${row.trialHours}h` : '?';
+      const invite = row.invite ? `${row.invite.myGetHours}h` : '?';
+      const total = row.plan ? `${row.plan.totalHours}h` : '?';
       if (row.ok) {
-        console.log(`✅ ${row.email} trial=${hours}${row.share ? ` share=${row.share.shareUrl}` : ''}`);
+        const icon = row.status === 'info' ? 'ℹ️' : '✅';
+        const pads = Array.isArray(row.pads) ? ` pads=${row.pads.length}` : '';
+        console.log(`${icon} ${row.email} trial=${hours} invite=${invite} tong=${total}${pads}${row.share ? ` share=${row.share.shareUrl}` : ''}`);
       } else {
-        console.log(`❌ ${row.email} trial=${hours} [${row.status}] ${row.error}`);
+        console.log(`❌ ${row.email} trial=${hours} invite=${invite} [${row.status}] ${row.error}`);
       }
     }
   }
@@ -306,6 +376,7 @@ if (require.main === module) {
 module.exports = {
   VsTrial,
   claimOne,
+  sharePad,
   hoursFromFreeTime,
   parseAccountLine,
   shareUrl,

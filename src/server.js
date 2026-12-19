@@ -44,6 +44,8 @@ const { createMailbox } = require('./mailbox');
 const { parseArgs, sleep, genPassword } = require('./util');
 const { renderDashboard } = require('./dashboard');
 const { claimOne: claimTrialOne, parseAccountLine } = require('./trial-claim');
+const { VSPhoneApiClient } = require('./api-client');
+const { readInviteTime, inviteTimeDelta } = require('./invite-time');
 
 const ROOT = path.resolve(__dirname, '..');
 const args = parseArgs(process.argv);
@@ -379,10 +381,57 @@ async function main() {
     return { ok: false, invite, error: lastError };
   }
 
+  /**
+   * Doc invite time cua account inviter (email|password) de do truoc/sau buff.
+   * Chi tra email + so phut/gio, khong bao gio tra password/token.
+   */
+  async function readInviterInviteTime(inviter) {
+    const client = new VSPhoneApiClient({}, console.log);
+    const login = await client.login({ email: inviter.email, password: inviter.password, loginType: 1 });
+    if (login.code !== 200 || !login.data?.token) {
+      throw new Error(`inviter login loi (${login.code}): ${login.msg || ''}`.trim());
+    }
+    const headers = { Token: login.data.token, userId: String(login.data.userId) };
+    return { email: inviter.email, ...(await readInviteTime(client, headers)) };
+  }
+
+  /** Gan ket qua do invite truoc/sau vao response buff. */
+  async function attachInviterMeasure(result, inviter, before, beforeError) {
+    if (!inviter) return result;
+    result.inviter = {
+      email: inviter.email,
+      before: before || null,
+      after: null,
+      delta: null,
+      error: beforeError || null,
+    };
+    if (!before) return result;
+    try {
+      const after = await readInviterInviteTime(inviter);
+      result.inviter.after = after;
+      result.inviter.delta = inviteTimeDelta(before.raw, after.raw);
+    } catch (err) {
+      result.inviter.error = err.message;
+    }
+    return result;
+  }
+
   /** Che do DANG KY account moi voi channel=invite — VSPhone moi cong invite that. */
-  async function doBuffRegister(invite) {
+  async function doBuffRegister(invite, { inviter = null } = {}) {
+    let inviterBefore = null;
+    let inviterError = null;
+    if (inviter) {
+      try {
+        inviterBefore = await readInviterInviteTime(inviter);
+        console.log(`[buff] inviter=${inviter.email} invite truoc: my=${inviterBefore.myGetMinutes}p`);
+      } catch (err) {
+        inviterError = err.message;
+        console.warn(`[buff] khong doc duoc invite time cua inviter: ${err.message}`);
+      }
+    }
+
     const reused = await claimProducerRegistration(invite);
-    if (reused) return reused;
+    if (reused) return attachInviterMeasure(reused, inviter, inviterBefore, inviterError);
 
     let lastError = '';
     for (let attempt = 1; attempt <= buffMaxAttempts; attempt++) {
@@ -403,7 +452,7 @@ async function main() {
         await db.save(account, { target: 'buff' });
         await db.markBuffUsed(account.email, invite);
         console.log(`[buff] invite=${invite} dang ky moi ${account.email} thanh cong (lan ${attempt})`);
-        return {
+        const result = {
           ok: true,
           invite,
           email: account.email,
@@ -416,6 +465,7 @@ async function main() {
           apiCode: null,
           attempt,
         };
+        return attachInviterMeasure(result, inviter, inviterBefore, inviterError);
       } catch (err) {
         lastError = err.message;
         console.error(`[buff] invite=${invite} dang ky that bai (lan ${attempt}): ${err.message}`);
@@ -426,12 +476,12 @@ async function main() {
     return { ok: false, invite, error: lastError };
   }
 
-  async function doBuff(invite) {
-    return buffMode === 'login' ? doBuffLogin(invite) : doBuffRegister(invite);
+  async function doBuff(invite, opts = {}) {
+    return buffMode === 'login' ? doBuffLogin(invite, opts) : doBuffRegister(invite, opts);
   }
 
-  function queueBuff(invite) {
-    const job = buffChain.then(() => doBuff(invite), () => doBuff(invite));
+  function queueBuff(invite, opts = {}) {
+    const job = buffChain.then(() => doBuff(invite, opts), () => doBuff(invite, opts));
     buffChain = job.catch(() => {});
     return job;
   }
@@ -601,7 +651,9 @@ async function main() {
         if (!invite) {
           return send(res, 400, { ok: false, error: 'thieu invite (vd: /buff?invite=ABC)' });
         }
-        const result = await queueBuff(invite);
+        // Tuy chon: inviter=email|password de do invite time truoc/sau khi buff.
+        const inviter = parseAccountLine(query.inviter || '');
+        const result = await queueBuff(invite, { inviter });
         if (!result.ok) {
           return send(res, 503, { ok: false, invite, error: result.error });
         }
@@ -630,8 +682,11 @@ async function main() {
         const row = await claimTrialOne(account, {
           country: String(body.countryCode || query.countryCode || 'HK'),
           minHours: body.minHours === undefined ? 11 : Number(body.minHours),
+          minTotalHours: body.minTotalHours === undefined ? 0 : Number(body.minTotalHours),
           force: Boolean(body.force),
           shareHours: body.shareHours === undefined ? 12 : Number(body.shareHours),
+          shareOnly: Boolean(body.shareOnly),
+          info: Boolean(body.info),
           captcha: body.captchaVerifyParam || query.captchaVerifyParam,
           equipmentId: body.equipmentId,
           padCode: body.padCode,

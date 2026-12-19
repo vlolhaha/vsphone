@@ -128,6 +128,76 @@ Cấu hình trong `config.json`:
 
 CLI flags: `--buff-mode register|login`, `--buff-timeout <ms>`.
 
+Đo giờ invite trước/sau khi buff (tuỳ chọn, chế độ `register`): thêm `&inviter=<email>|<password>` vào `/buff`
+(hoặc `%7C` cho dấu `|`). Response có `inviter.before`, `inviter.after` và `inviter.delta`
+(phút + giờ) đọc từ `/api/configure/inviteNewTime`; password/token của inviter không bao giờ
+được trả về.
+
+### 12h đến từ đâu?
+
+| Nguồn | Cách tính | Tối đa | Có phải 12h? |
+|---|---|---|---|
+| **Trial new-user** | `freeTime` (phút) của `/api/newUserGuide/getNewUserGuideConfig_V2` | `720` phút = 12h (có đợt `660` = 11h) | ✅ nguồn 12h duy nhất |
+| **Invite** | 3h/friend hợp lệ, tối đa 3 friend/ngày (text của site) | 9h/ngày | ❌ không đủ 12h trong 1 ngày |
+| **Share link** | chỉ là hạn của link: 1h/3h/6h/12h/1d/3d/7d | – | ❌ 12h chỉ là hạn link, không cộng giờ vào máy |
+
+Đo thật bằng API thuần (không browser), ngày 2026-12-20:
+
+```text
+# account MOI dang ky hom nay (u5hc...):
+/api/newUserGuide/getNewUserGuideConfig_V2 -> freeTime=null, guideId=null, showTrial=false
+/api/configure/inviteNewTime               -> {"youGetTime":0,"myGetTime":360}
+/api/newUserGuide/getNewUserReceiveEquipment?countryCode=HK|US|SG|TW|JP|VN
+                                          -> 500 "System is busy, please try again later"
+
+# account cu trong output/:
+/api/configure/inviteNewTime               -> {"youGetTime":0,"myGetTime":360}
+/api/newUserGuide/getNewUserGuideConfig_V2 -> freeTime=null, guideId=null
+```
+
+Lưu ý: `myGetTime=360` xuất hiện cả trên account mới **chưa mời ai**, nên đây là hạn mức/cấu hình
+chứ không phải "đã kiếm được 6h". Claim trial từng bị server trả **3316**
+(`Too many people are claiming`) hoặc **1084** (`Old user claim failed`); hiện tại account mới
+còn không có `guideId` và claim trả **500 System is busy**. Kết luận: 12h chỉ đến từ trial
+`freeTime` 720 phút; invite tối đa 9h/ngày; share 12h chỉ là hạn của link. Hiện server không cấp
+trial nên chưa thể đạt 12h.
+
+Đo invite thật (cùng ngày): đăng ký 1 account mới với `?channel=vsagtssp4p` (agent có sẵn):
+
+```text
+/api/agentUser/invitedUsersDetails -> account moi xuat hien (userStatus=2)   => channel duoc ghi nhan
+/api/configure/inviteNewTime       -> truoc {"youGetTime":0,"myGetTime":360}, sau y het  => +0 phut
+agent rewardDuration/totalRewardDuration -> 0 -> 0
+```
+
+Tức là đăng ký qua invite **có được ghi nhận** nhưng **chưa cộng giờ** (friend chưa "eligible" theo
+check email/IP; test này dùng cùng IP cho inviter và invitee). Kể cả khi được cộng thì trần
+9h/ngày vẫn nhỏ hơn 12h.
+
+### Trial 12h + share link (`/trial`)
+
+```bash
+# CLI: claim trial 12h roi tao share link 12h
+node src/trial-claim.js --file output/accounts.txt [--min-hours 11] [--share-hours 12]
+
+# chi doc trial/invite/pads, khong claim
+node src/trial-claim.js --file output/accounts.txt --info
+
+# chi tao share link 12h cho may co san (khong claim trial)
+node src/trial-claim.js --file output/accounts.txt --share-only --share-hours 12
+
+# API server
+curl -X POST -H "x-api-key: changeme-key-1" -H 'Content-Type: application/json' \
+  -d '{"account":"email|password","info":true}' http://localhost:3000/trial
+```
+
+- `--min-hours N` (mặc định 11) chỉ claim khi `freeTime >= N` giờ.
+- `--min-total-hours N` chỉ claim khi **trial + invite** đủ N giờ (0 = tắt).
+- `--info`: login, đọc `freeTime`, `inviteNewTime`, danh sách máy; không claim/share.
+- `--share-only`: bỏ qua trial, tạo share link `--share-hours` (mặc định 12) cho máy có sẵn.
+- `--captcha <param>`: `captchaVerifyParam` nếu server đòi captcha lúc claim.
+- Mã lỗi claim: `3316` = busy (retry), `1084` = not eligible.
+
 > `/buff` dùng chung browser headless với producer/warmup nhưng mỗi request mở context riêng và được xếp hàng tuần tự để tránh quá tải.
 
 ### Multi-login (flag, mặc định tắt)
