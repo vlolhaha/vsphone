@@ -17,6 +17,26 @@ const { VSPhoneApiClient } = require('./api-client');
 const SHARE_BASE = process.env.VS_SHARE_BASE || 'https://cloud.vsphone.com/screen/share/';
 const DEFAULT_COUNTRY = 'HK';
 
+/**
+ * Ma loi VSPhone khi claim trial:
+ *  - 3316: "Too many people are claiming" - pool trial dang qua tai (retry sau duoc)
+ *  - 1084: "Old user claim failed" - account khong du dieu kien trial new-user
+ */
+const CLAIM_BUSY_CODES = new Set([3316]);
+const CLAIM_NOT_ELIGIBLE_CODES = new Set([1084]);
+
+function classifyClaimCode(code) {
+  if (CLAIM_BUSY_CODES.has(Number(code))) return 'busy';
+  if (CLAIM_NOT_ELIGIBLE_CODES.has(Number(code))) return 'not_eligible';
+  return null;
+}
+
+function trialError(status, message) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
 /** freeTime (phút) -> giờ. */
 function hoursFromFreeTime(freeTime) {
   const n = Number(freeTime);
@@ -128,52 +148,65 @@ class VsTrial {
   }
 }
 
-async function claimOne(account, opts) {
+async function claimOne(account, opts = {}) {
   const row = { email: account.email };
-  try {
-    const t = new VsTrial({ apiBase: opts.apiBase, appVersion: opts.appVersion, country: opts.country, log: opts.quiet ? () => {} : console.log });
-    await t.login(account);
-    const cfg = await t.guideConfig();
-    row.freeTime = cfg.freeTime ?? null;
-    row.trialHours = hoursFromFreeTime(cfg.freeTime);
-    row.guideId = cfg.guideId ?? null;
-    if (!cfg.guideId) {
-      const err = new Error('no_trial: guideId null (hết tồn kho trial hoặc account không đủ điều kiện)');
-      err.status = 'no_trial';
-      throw err;
-    }
-    if (!opts.force && opts.minHours > 0 && row.trialHours < opts.minHours) {
-      const err = new Error(`trial ${row.trialHours}h < min ${opts.minHours}h - bỏ qua (dùng --force để claim)`);
-      err.status = 'below_min';
-      throw err;
-    }
-    const claim = await t.claim({ guideId: cfg.guideId, captchaVerifyParam: opts.captcha });
-    row.claim = { code: claim.code, msg: claim.msg };
-    if (claim.code !== 200) throw new Error(`claim lỗi (${claim.code}): ${claim.msg || ''}`.trim());
+  const log = opts.quiet ? () => {} : console.log;
+  const attempts = Math.max(1, Number(opts.attempts) || 1);
+  const retryDelayMs = Math.max(0, Number(opts.retryDelayMs ?? 15000));
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const t = new VsTrial({ apiBase: opts.apiBase, appVersion: opts.appVersion, country: opts.country, log });
+      await t.login(account);
+      const cfg = await t.guideConfig();
+      row.freeTime = cfg.freeTime ?? null;
+      row.trialHours = hoursFromFreeTime(cfg.freeTime);
+      row.guideId = cfg.guideId ?? null;
+      if (!cfg.guideId) {
+        throw trialError('no_trial', 'no_trial: guideId null (hết tồn kho trial hoặc account không đủ điều kiện)');
+      }
+      if (!opts.force && opts.minHours > 0 && row.trialHours < opts.minHours) {
+        throw trialError('below_min', `trial ${row.trialHours}h < min ${opts.minHours}h - bỏ qua (dùng --force để claim)`);
+      }
+      const claim = await t.claim({ guideId: cfg.guideId, captchaVerifyParam: opts.captcha });
+      row.claim = { code: claim.code, msg: claim.msg };
+      if (claim.code !== 200) {
+        const status = classifyClaimCode(claim.code) || 'claim_failed';
+        throw trialError(status, `claim lỗi (${claim.code}): ${claim.msg || ''}`.trim());
+      }
 
-    if (opts.shareHours > 0) {
-      const pad = await t.waitForPad({ equipmentId: opts.equipmentId, padCode: opts.padCode, attempts: opts.waitAttempts, delayMs: opts.waitDelayMs });
-      if (!pad) throw new Error('claim OK nhưng không thấy máy trong danh sách để share');
-      const existing = await t.getShare(pad.equipmentId).catch(() => null);
-      const share = existing && existing.shareToken
-        ? { ...existing, reused: true }
-        : await t.createShare({ equipmentId: pad.equipmentId, padCode: pad.padCode, hours: opts.shareHours });
-      row.share = {
-        reused: Boolean(share.reused),
-        equipmentId: pad.equipmentId,
-        padCode: pad.padCode,
-        shareToken: share.shareToken,
-        shareUrl: shareUrl(share.shareToken),
-      };
+      if (opts.shareHours > 0) {
+        const pad = await t.waitForPad({ equipmentId: opts.equipmentId, padCode: opts.padCode, attempts: opts.waitAttempts, delayMs: opts.waitDelayMs });
+        if (!pad) throw trialError('share_failed', 'claim OK nhưng không thấy máy trong danh sách để share');
+        const existing = await t.getShare(pad.equipmentId).catch(() => null);
+        const share = existing && existing.shareToken
+          ? { ...existing, reused: true }
+          : await t.createShare({ equipmentId: pad.equipmentId, padCode: pad.padCode, hours: opts.shareHours });
+        row.share = {
+          reused: Boolean(share.reused),
+          equipmentId: pad.equipmentId,
+          padCode: pad.padCode,
+          shareToken: share.shareToken,
+          shareUrl: shareUrl(share.shareToken),
+        };
+      }
+      row.ok = true;
+      row.attempt = attempt;
+      return row;
+    } catch (e) {
+      row.ok = false;
+      row.status = e.status || 'error';
+      row.error = e.message;
+      row.attempt = attempt;
+      const retryable = row.status === 'no_trial' || row.status === 'busy';
+      if (retryable && attempt < attempts) {
+        log(`↻ ${row.email} [${row.status}] thử lại ${attempt + 1}/${attempts} sau ${Math.round(retryDelayMs / 1000)}s`);
+        await new Promise((r) => setTimeout(r, retryDelayMs));
+        continue;
+      }
+      return row;
     }
-    row.ok = true;
-    return row;
-  } catch (e) {
-    row.ok = false;
-    row.status = e.status || 'error';
-    row.error = e.message;
-    return row;
   }
+  return row;
 }
 
 function loadAccounts(args) {
@@ -200,6 +233,8 @@ Flags:
   --share-hours N          tạo share link hạn N giờ (mặc định 12, 0 = không share)
   --captcha PARAM          captchaVerifyParam nếu VSPhone yêu cầu captcha
   --equipment-id, --pad-code  chọn máy cụ thể để share
+  --attempts N             thử lại khi hết trial tạm thời / pool 3316 quá tải (mặc định 1)
+  --retry-delay MS         nghỉ giữa các lần thử (mặc định 15000)
   --api-base URL           API base (mặc định api.vsphone.com/vsphone)
   --json                   in mỗi account 1 dòng JSON
   --quiet                  bớt log`);
@@ -221,6 +256,8 @@ Flags:
     padCode: args['pad-code'],
     waitAttempts: Number(args['wait-attempts'] || 6),
     waitDelayMs: Number(args['wait-delay'] || 8000),
+    attempts: Number(args.attempts || 1),
+    retryDelayMs: args['retry-delay'] === undefined ? 15000 : Number(args['retry-delay']),
     quiet: Boolean(args.quiet),
     json: Boolean(args.json),
   };
@@ -255,4 +292,14 @@ if (require.main === module) {
   });
 }
 
-module.exports = { VsTrial, claimOne, hoursFromFreeTime, parseAccountLine, shareUrl, parseArgs };
+module.exports = {
+  VsTrial,
+  claimOne,
+  hoursFromFreeTime,
+  parseAccountLine,
+  shareUrl,
+  parseArgs,
+  classifyClaimCode,
+  CLAIM_BUSY_CODES,
+  CLAIM_NOT_ELIGIBLE_CODES,
+};

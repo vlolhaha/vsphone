@@ -3,7 +3,7 @@
 /** Test nho cho trial-claim: freeTime -> gio, parse account, share URL, args. Chay: node test/trial.test.js */
 
 const assert = require('assert');
-const { hoursFromFreeTime, parseAccountLine, shareUrl, parseArgs } = require('../src/trial-claim');
+const { hoursFromFreeTime, parseAccountLine, shareUrl, parseArgs, classifyClaimCode } = require('../src/trial-claim');
 
 for (const [input, expected] of [[720, 12], [660, 11], [360, 6], [0, 0], [null, 0], ['720', 12]]) {
   const got = hoursFromFreeTime(input);
@@ -32,5 +32,10 @@ assert.deepStrictEqual(parseArgs(['--account', 'a|b', '--force', '--min-hours', 
   'min-hours': '11',
 });
 console.log('OK  parseArgs');
+
+for (const [code, expected] of [[3316, 'busy'], [1084, 'not_eligible'], [200, null], [500, null]]) {
+  assert.strictEqual(classifyClaimCode(code), expected, `classifyClaimCode(${code})`);
+  console.log(`OK  classifyClaimCode ${code} -> ${expected}`);
+}
 
 console.log('tat ca test deu pass');

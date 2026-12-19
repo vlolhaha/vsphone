@@ -263,6 +263,14 @@ Lưu ý: VSPhone rate-limit theo IP nên tăng `--delay` khi `--parallel` lớn.
   `GET /api/v1/mail/list?recipient=<local>` + `/getHtml?region=&key=`.
 * `mailtm`: hộp thư tạm qua `api.mail.tm`.
 * `guerrillamail`: provider dự phòng, dùng khi domain kia bị VSPhone chặn.
+* `cfmail`: mail tự host qua Cloudflare Email Worker — tự sinh `local@<domain>` rồi nghe hub
+  WebSocket để nhận mail (mặc định `hquaml.de5.net`). Cấu hình `CF_MAIL_WS_URL` /
+  `CF_MAIL_DOMAIN` hoặc `mailbox.cfmailWsUrl` / `mailbox.domain` trong `config.json`:
+
+```bash
+node src/index.js --count 1 --provider cfmail --domain hquaml.de5.net
+```
+
 * `stdin`: tự nhập mã trong terminal — dùng khi bạn tự tạo email:
 
 ```bash
