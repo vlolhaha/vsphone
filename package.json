@@ -9,7 +9,7 @@
     "start": "node src/index.js",
     "start:1": "node src/index.js --count 1",
     "probe": "node src/index.js --count 1 --dry-run",
-    "test": "node test/pickcode.test.js && node test/solver.test.js && node test/self-heal.test.js && node test/hybrid-api.test.js && node test/pool-policy.test.js && node test/buff-policy.test.js && node test/dashboard.test.js && node test/trial.test.js",
+    "test": "node test/pickcode.test.js && node test/cfmail.test.js && node test/solver.test.js && node test/self-heal.test.js && node test/hybrid-api.test.js && node test/pool-policy.test.js && node test/buff-policy.test.js && node test/dashboard.test.js && node test/trial.test.js",
     "trial": "node src/trial-claim.js",
     "start:server": "node src/server.js",
     "start:server:dev": "PORT=3000 node src/server.js",
