@@ -633,6 +633,8 @@ async function main() {
           padCode: body.padCode,
           waitAttempts: Number(body.waitAttempts || 6),
           waitDelayMs: Number(body.waitDelayMs || 8000),
+          attempts: Number(body.attempts || 1),
+          retryDelayMs: body.retryDelayMs === undefined ? 15000 : Number(body.retryDelayMs),
         });
         return send(res, 200, row);
       }
