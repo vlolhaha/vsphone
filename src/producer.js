@@ -160,6 +160,11 @@ class AccountProducer {
       return null;
     } finally {
       this.registering = false;
+      // Provider co ket noi song (VD WebSocket mail) phai dong, neu khong
+      // event loop khong bao gio rong -> process treo sau khi xong.
+      if (typeof mailbox.close === 'function') {
+        await mailbox.close().catch(() => {});
+      }
       // OOM defense: dong context/page cu, mo context moi sau MOI account.
       // Browser duoc giu lai nen warmup worker khong bi anh huong.
       if (

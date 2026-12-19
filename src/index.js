@@ -218,6 +218,11 @@ async function main() {
       log(`[!] Loi: ${err.message}`);
       results.push({ email: mailbox.address, status: 'failed', error: err.message });
       await sleep(3000);
+    } finally {
+      // Dong WS/ket noi cua mail provider de process thoat khi xong.
+      if (typeof mailbox.close === 'function') {
+        await mailbox.close().catch(() => {});
+      }
     }
   }
 
