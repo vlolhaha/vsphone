@@ -117,19 +117,24 @@ async function main() {
   cfg.powDelay = powDelay;
   cfg.saveDebug = saveDebug;
   cfg.debug = debug;
+  // MAIL_PROVIDER / CF_MAIL_DOMAIN cho phep doi mail provider khi deploy ma
+  // khong sua config.json (--provider van uu tien cao nhat).
+  const envProvider = process.env.MAIL_PROVIDER || '';
   cfg.mailbox = {
     ...(cfg.mailbox || {}),
-    provider: args.provider || cfg.mailbox?.provider || 'mailtm',
-    domain: args.domain || cfg.mailbox?.domain || '',
+    provider: args.provider || envProvider || cfg.mailbox?.provider || 'mailtm',
+    domain: args.domain || process.env.CF_MAIL_DOMAIN || cfg.mailbox?.domain || '',
     inboxkittenApiBase: cfg.mailbox?.inboxkittenApiBase || 'https://inboxkitten.com/api/v1/mail',
     inboxkittenDomain: args.ikdomain || cfg.mailbox?.inboxkittenDomain || 'inboxkitten.com',
   };
   // danh sach provider de failover: neu domain cu bi chan, thu provider tiep theo
   const providers = args.provider
     ? [args.provider]
-    : cfg.mailbox.providers && cfg.mailbox.providers.length
-      ? cfg.mailbox.providers
-      : [cfg.mailbox.provider, 'guerrillamail'].filter((v, i, a) => a.indexOf(v) === i);
+    : envProvider
+      ? [envProvider]
+      : cfg.mailbox.providers && cfg.mailbox.providers.length
+        ? cfg.mailbox.providers
+        : [cfg.mailbox.provider, 'guerrillamail'].filter((v, i, a) => a.indexOf(v) === i);
 
   // PostgreSQL
   const dbCfg = {
