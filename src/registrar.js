@@ -489,19 +489,6 @@ class VSPhoneRegistrar {
     }
   }
 
-  /** Buoc 1: kiem tra email da ton tai hay chua (khong can captcha). */
-  async checkEmail(email) {
-    await this.page.goto(this.cfg.loginUrl, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    await this.page.waitForSelector(SEL.email, { timeout: 30000 });
-    await this.page.fill(SEL.email, email);
-    await this.ensureTosChecked();
-    const p = this.waitForApi(API.checkEmail, 30000);
-    await this.page.click(SEL.submit);
-    const res = await p;
-    if (res.code !== 200) throw new Error(`checkEmail loi: ${JSON.stringify(res)}`);
-    return res.data === true; // true => email chua ton tai => can dang ky moi
-  }
-
   /**
    * Mo popup captcha Aliyun.
    * Luu y: SDK Aliyun can thoi gian load, bam "Get code" som se bi loi
