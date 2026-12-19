@@ -3,7 +3,7 @@
 /** Test nho cho trial-claim: freeTime -> gio, parse account, share URL, args. Chay: node test/trial.test.js */
 
 const assert = require('assert');
-const { hoursFromFreeTime, parseAccountLine, shareUrl, parseArgs, classifyClaimCode } = require('../src/trial-claim');
+const { hoursFromFreeTime, parseAccountLine, shareUrl, parseArgs, classifyClaimCode, shouldReuseShare } = require('../src/trial-claim');
 
 for (const [input, expected] of [[720, 12], [660, 11], [360, 6], [0, 0], [null, 0], ['720', 12]]) {
   const got = hoursFromFreeTime(input);
@@ -37,5 +37,13 @@ for (const [code, expected] of [[3316, 'busy'], [1084, 'not_eligible'], [200, nu
   assert.strictEqual(classifyClaimCode(code), expected, `classifyClaimCode(${code})`);
   console.log(`OK  classifyClaimCode ${code} -> ${expected}`);
 }
+
+const NOW = 1_800_000_000_000;
+const share = (expireTime) => ({ shareToken: 'tok', expireTime });
+assert.strictEqual(shouldReuseShare(share(NOW + 13 * 3600e3), 12, NOW), true);
+assert.strictEqual(shouldReuseShare(share(NOW + 1 * 3600e3), 12, NOW), false);
+assert.strictEqual(shouldReuseShare(share(null), 12, NOW), true);
+assert.strictEqual(shouldReuseShare(null, 12, NOW), false);
+console.log('OK  shouldReuseShare');
 
 console.log('tat ca test deu pass');

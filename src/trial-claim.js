@@ -58,6 +58,17 @@ function shareUrl(shareToken, base = SHARE_BASE) {
   return String(base).replace(/\/?$/, '/') + encodeURIComponent(shareToken);
 }
 
+/**
+ * Có nên dùng lại share đã tạo? Chỉ khi share cũ còn hạn DÀI HƠN hạn mình cần
+ * (tránh trả link 1h trong khi user xin 12h). Không rõ expireTime thì dùng lại.
+ */
+function shouldReuseShare(existing, hours, now = Date.now()) {
+  if (!existing || !existing.shareToken) return false;
+  const expire = Number(existing.expireTime);
+  if (!Number.isFinite(expire) || expire <= 0) return true;
+  return expire > now + Math.max(0, Number(hours) || 0) * 3600 * 1000;
+}
+
 function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
@@ -178,7 +189,7 @@ async function claimOne(account, opts = {}) {
         const pad = await t.waitForPad({ equipmentId: opts.equipmentId, padCode: opts.padCode, attempts: opts.waitAttempts, delayMs: opts.waitDelayMs });
         if (!pad) throw trialError('share_failed', 'claim OK nhưng không thấy máy trong danh sách để share');
         const existing = await t.getShare(pad.equipmentId).catch(() => null);
-        const share = existing && existing.shareToken
+        const share = shouldReuseShare(existing, opts.shareHours)
           ? { ...existing, reused: true }
           : await t.createShare({ equipmentId: pad.equipmentId, padCode: pad.padCode, hours: opts.shareHours });
         row.share = {
@@ -300,6 +311,7 @@ module.exports = {
   shareUrl,
   parseArgs,
   classifyClaimCode,
+  shouldReuseShare,
   CLAIM_BUSY_CODES,
   CLAIM_NOT_ELIGIBLE_CODES,
 };

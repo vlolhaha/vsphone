@@ -134,7 +134,7 @@ async function main() {
         : (serverCfg.producer?.enabled ?? true);
   const producerDelay = Number(args['producer-delay'] ?? serverCfg.producer?.delayMs ?? cfg.delayMs ?? 7000);
   const producerJitter = Number(args['producer-jitter'] ?? serverCfg.producer?.jitterMs ?? 0);
-  const mailboxProvider = args.provider || serverCfg.producer?.mailbox?.provider || 'inboxkitten';
+  const mailboxProvider = args.provider || process.env.MAIL_PROVIDER || serverCfg.producer?.mailbox?.provider || 'inboxkitten';
   const restartEveryMs = Math.max(0, Number(
     args['restart-every-ms'] ??
     (args['restart-every-minutes'] != null ? Number(args['restart-every-minutes']) * 60000 : null) ??
@@ -207,7 +207,11 @@ async function main() {
     ...cfg,
     headless: true,
     autoCaptcha: cfg.autoCaptcha ?? true,
-    mailbox: { ...(cfg.mailbox || {}), provider: mailboxProvider },
+    mailbox: {
+      ...(cfg.mailbox || {}),
+      provider: mailboxProvider,
+      domain: process.env.CF_MAIL_DOMAIN || cfg.mailbox?.domain || '',
+    },
   };
   async function createRegistrar() {
     const r = new VSPhoneRegistrar(regCfg, console.log);
@@ -222,7 +226,7 @@ async function main() {
     const p = new AccountProducer({
       registrar,
       db,
-      mailboxCfg: { ...regCfg.mailbox, provider: 'inboxkitten' },
+      mailboxCfg: { ...regCfg.mailbox },
       delayMs: producerDelay,
       jitterMs: producerJitter,
       passwordLength: cfg.passwordLength || 12,
