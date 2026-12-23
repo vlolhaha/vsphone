@@ -1,0 +1,49 @@
+{
+  "count": 10,
+  "parallel": 1,
+  "delayMs": 5000,
+  "jitterMs": 3000,
+  "simulate": false,
+  "proxies": [],
+  "register": {
+    "birthday": "2000-01-01T00:00:00.000Z",
+    "gender": 1,
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "agreementIds": [
+      "306cc852-3717-4996-93e7-086daafd42f6",
+      "2ba6b930-4ba8-4085-9e8c-24b919701f15"
+    ],
+    "maxAttempts": 3,
+    "retryDelayMs": 5000,
+    "useSai": true,
+    "requestTimeoutMs": 30000
+  },
+  "captcha": {
+    "mode": "service",
+    "provider": "2captcha",
+    "apiUrl": "https://api.2captcha.com",
+    "apiKey": "",
+    "taskType": "FunCaptchaTaskProxyless",
+    "websiteUrl": "https://www.roblox.com/",
+    "funcaptchaApiJSSubdomain": "https://roblox-api.arkoselabs.com/",
+    "publicKey": "A2A14B1D-1AF3-C791-9BBC-EE33CC7A0A6F",
+    "timeoutMs": 180000,
+    "pollIntervalMs": 2000
+  },
+  "gist": {
+    "token": "",
+    "owner": "",
+    "gistId": "",
+    "filename": "accounts.txt",
+    "description": "roblox stock",
+    "outOfStockText": "#hết hàng",
+    "stateFile": "./state.json"
+  },
+  "server": {
+    "host": "0.0.0.0",
+    "port": 3000,
+    "apiKeys": [
+      "changeme-key"
+    ]
+  }
+}

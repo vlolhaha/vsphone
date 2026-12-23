@@ -1,0 +1,21 @@
+{
+  "name": "roblox-account-gen",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Roblox account generator with GitHub Gist stock and dispensing API",
+  "main": "src/index.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "generate": "node src/index.js generate",
+    "serve": "node src/index.js serve",
+    "all": "node src/index.js all",
+    "stock": "node src/index.js stock",
+    "test": "node test/gist-store.test.js && node test/api.test.js"
+  },
+  "dependencies": {
+    "undici": "^7.30.2"
+  }
+}
